@@ -62,6 +62,10 @@ function admin_dispatch(string $uri): void {
         case '/users':       $m === 'POST' ? users_action($admin) : page_users($admin); break;
         case '/operators':   $m === 'POST' ? operator_action($admin) : page_operators($admin); break;
         case '/devices':     $m === 'POST' ? device_action($admin) : page_devices($admin); break;
+        // Fora do panel_nav() de proposito: route_is_admin_only() a libera, e o
+        // Tecnico precisa dela para a lista se atualizar. O filtro por perfil
+        // fica em fetch_devices(), igual ao da tela.
+        case '/devices/rows': device_rows_json($admin); break;
         case '/connections': page_connections($admin); break;
         case '/audit':       page_audit($admin);       break;
         case '/settings':    $m === 'POST' ? settings_save($admin) : page_settings($admin); break;
@@ -133,7 +137,8 @@ function do_login(): void {
     session_regenerate_id(true);
     $_SESSION['admin_id'] = (int)$a['id'];
     db()->prepare('UPDATE admins SET last_login = ? WHERE id = ?')->execute([now_utc(), (int)$a['id']]);
-    header('Location: /');
+    // Dispositivos e a tela de trabalho do dia a dia; a Visao geral fica no menu.
+    header('Location: /devices');
 }
 
 function do_logout(): void {
@@ -493,22 +498,143 @@ function operator_action(array $admin): void {
 // ===========================================================================
 // Devices
 // ===========================================================================
-function page_devices(array $admin, string $flash = ''): void {
-    // Tecnico nao inativa nem reativa nada, entao um PC inativado (= descartado)
-    // so lhe apareceria como linha morta que ele nao pode resolver: para ele a
-    // consulta ja sai filtrada e o seletor de situacao nem existe.
-    $isAdm = is_panel_admin($admin);
-
+/**
+ * Dispositivos que o perfil enxerga. Tecnico nao inativa nem reativa nada,
+ * entao um PC inativado (= descartado) so lhe apareceria como linha morta que
+ * ele nao pode resolver: para ele a consulta ja sai filtrada.
+ */
+function fetch_devices(bool $isAdm): array {
     // Traz a lista inteira (inclusive inativos): a filtragem acontece no
     // navegador, sem recarregar. Favoritos e ativos primeiro. Apelido e
     // favorito sao colunas de devices, globais: todo mundo ve o mesmo nome.
-    $rows = db()->query(
+    return db()->query(
         'SELECT d.*, (d.last_seen >= UTC_TIMESTAMP() - INTERVAL ' . ONLINE_WINDOW . ' SECOND) AS is_online
          FROM devices d'
         . ($isAdm ? '' : ' WHERE d.active = 1') .
         ' ORDER BY d.active DESC, d.favorite DESC, is_online DESC, d.last_seen DESC'
     )->fetchAll();
-    $csrf = csrf_token();
+}
+
+/** Icone de copiar: o mesmo na tabela e no popup (que o recebe via JS). */
+function copy_icon(): string {
+    return '<svg class="ico-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+}
+
+/** Valor clicavel que se copia: clicar no texto ou no icone da no mesmo. */
+function copy_button(string $v, string $title): string {
+    return '<button type="button" class="copy" data-copy="' . e($v) . '" title="' . e($title) . '">'
+         . '<span class="mono">' . e($v) . '</span>' . copy_icon() . '</button>';
+}
+
+/**
+ * Linhas da tabela de Dispositivos. A tela e a atualizacao automatica
+ * (/devices/rows) usam esta mesma funcao, entao as duas nunca divergem.
+ */
+function render_device_rows(array $rows, bool $isAdm, string $csrf): string {
+    ob_start();
+    foreach ($rows as $d):
+        $act   = (int)$d['active'];
+        $fav   = (int)$d['favorite'];
+        $alias = (string)($d['alias'] ?? '');
+        $label = $alias !== '' ? $alias : (string)$d['peer_id'];
+        $pw    = (string)($d['conn_password'] ?? ''); ?>
+      <tr<?= $act ? '' : ' class="row-off"' ?>
+          data-search="<?= e(mb_strtolower($d['peer_id'] . ' ' . $alias . ' ' . (string)$d['hostname'])) ?>"
+          data-online="<?= (int)$d['is_online'] ?>" data-fav="<?= $fav ?>" data-active="<?= $act ?>">
+        <td>
+          <?php /* Nome e estrela valem para todos, entao so administrador
+                   altera. O tecnico ve a estrela como texto, sem formulario. */ ?>
+          <?php if ($isAdm): ?>
+          <form method="post" action="/devices" data-keep>
+            <input type="hidden" name="csrf" value="<?= $csrf ?>">
+            <input type="hidden" name="action" value="fav">
+            <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
+            <button class="star<?= $fav ? ' on' : '' ?>" title="<?= $fav ? 'Remover dos favoritos' : 'Marcar como favorito' ?>"><?= $fav ? '★' : '☆' ?></button>
+          </form>
+          <?php else: ?>
+          <span class="star<?= $fav ? ' on' : '' ?>" title="<?= $fav ? 'Favorito' : 'Não favorito' ?>"><?= $fav ? '★' : '☆' ?></span>
+          <?php endif; ?>
+        </td>
+        <td class="dev-cell">
+          <div class="dev-head">
+            <span class="dev-name<?= $alias === '' ? ' muted-inline' : '' ?>"><?= e($alias !== '' ? $alias : 'sem nome') ?></span>
+            <?php if ($isAdm): ?><a href="#" class="edit-alias" title="Editar nome">✎</a><?php endif; ?>
+          </div>
+          <?php if ($isAdm): ?>
+          <form method="post" action="/devices" class="alias-form" hidden data-keep>
+            <input type="hidden" name="csrf" value="<?= $csrf ?>">
+            <input type="hidden" name="action" value="alias">
+            <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
+            <input class="alias" name="alias" value="<?= e($alias) ?>" placeholder="dar um nome…" maxlength="190">
+            <button>Salvar</button>
+          </form>
+          <?php endif; ?>
+        </td>
+        <td><?= copy_button((string)$d['peer_id'], 'Copiar ID') ?></td>
+        <td><?= $pw !== '' ? copy_button($pw, 'Copiar senha') : '<span class="muted-inline">—</span>' ?></td>
+        <td><?= ((int)$d['is_online'])
+              ? '<span class="badge on">online</span>'
+              : '<span class="badge off">offline</span>' ?>
+          <?= $act ? '' : ' <span class="badge off">inativo</span>' ?></td>
+        <td><?= e(fmt_dt($d['last_seen'])) ?></td>
+        <td class="actions">
+          <?php /* Todo o inventario vai num unico atributo JSON: o popup e
+                   montado no navegador, sem consulta nem endpoint novo. */ ?>
+          <button type="button" class="details" data-dev="<?= e(json_encode([
+              'peer'   => (string)$d['peer_id'],
+              'name'   => $alias,
+              'online' => (int)$d['is_online'],
+              'active' => $act,
+              'host'   => (string)$d['hostname'],
+              'user'   => (string)$d['username'],
+              'os'     => (string)$d['os'],
+              'cpu'    => (string)$d['cpu'],
+              'mem'    => (string)$d['memory'],
+              'ver'    => (string)$d['version'],
+              'ip'     => clean_ip($d['last_ip']),
+              'uuid'   => (string)$d['uuid'],
+              'pw'     => $pw,
+              'pwAt'   => fmt_dt($d['conn_password_at']),
+              'first'  => fmt_dt($d['first_seen']),
+              'last'   => fmt_dt($d['last_seen']),
+          ], JSON_UNESCAPED_UNICODE)) ?>">Detalhes</button>
+          <?php /* Inativar e excluir sao globais — so administrador. Esconder o
+                   botao nao e protecao: device_action() recusa a acao de novo. */ ?>
+          <?php if ($isAdm): ?>
+          <form method="post" action="/devices" data-keep>
+            <input type="hidden" name="csrf" value="<?= $csrf ?>">
+            <input type="hidden" name="action" value="toggle">
+            <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
+            <button><?= $act ? 'Inativar' : 'Reativar' ?></button>
+          </form>
+          <form method="post" action="/devices" data-keep onsubmit="return confirm('Excluir definitivamente o dispositivo <?= e($label) ?>? O histórico de conexões é preservado, mas ele volta a aparecer se o PC mandar heartbeat de novo. Para apenas tirá-lo da lista, use Inativar.')">
+            <input type="hidden" name="csrf" value="<?= $csrf ?>">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
+            <button class="danger">Excluir</button>
+          </form>
+          <?php endif; ?>
+        </td>
+      </tr>
+    <?php endforeach;
+    if (!$rows) echo '<tr><td colspan="7" class="muted">Nenhum dispositivo registrado ainda.</td></tr>';
+    return (string)ob_get_clean();
+}
+
+/** GET /devices/rows: as linhas de novo, para a tela se atualizar sozinha. */
+function device_rows_json(array $admin): void {
+    $isAdm = is_panel_admin($admin);
+    json_out([
+        'html' => render_device_rows(fetch_devices($isAdm), $isAdm, csrf_token()),
+        'at'   => fmt_dt(now_utc()),
+    ]);
+}
+
+function page_devices(array $admin, string $flash = ''): void {
+    // Para o Tecnico a lista ja vem so com ativos e o seletor de situacao nem existe.
+    $isAdm = is_panel_admin($admin);
+    $rows  = fetch_devices($isAdm);
+    $csrf  = csrf_token();
 
     // Estado inicial dos filtros vindo da URL, para o link ser compartilhavel.
     // '' = todos; situacao ('sit') vem como 'all' na URL porque o padrao e ativos.
@@ -546,106 +672,22 @@ function page_devices(array $admin, string $flash = ''): void {
         </select>
         <?php endif; ?>
         <button type="button" id="f-clear">Limpar</button>
+        <div class="refresh">
+          <span id="dev-msg" class="refresh-msg" hidden></span>
+          <span class="muted-inline">Atualizado em <strong id="dev-at"><?= e(fmt_dt(now_utc())) ?></strong></span>
+          <button type="button" id="dev-refresh">Atualizar agora</button>
+        </div>
       </div>
     </div>
     <div class="card"><h3>Dispositivos (<span id="dev-count"><?= count($rows) ?></span>)</h3>
-    <table class="tbl"><thead><tr>
-      <th></th><th>ID / Nome</th><th>Status</th><th>Senha</th><th>Visto por último</th><th>Ações</th>
-    </tr></thead><tbody id="dev-tbody">
-    <?php foreach ($rows as $d):
-        $act   = (int)$d['active'];
-        $fav   = (int)$d['favorite'];
-        $alias = (string)($d['alias'] ?? '');
-        $label = $alias !== '' ? $alias : (string)$d['peer_id']; ?>
-      <tr<?= $act ? '' : ' class="row-off"' ?>
-          data-search="<?= e(mb_strtolower($d['peer_id'] . ' ' . $alias . ' ' . (string)$d['hostname'])) ?>"
-          data-online="<?= (int)$d['is_online'] ?>" data-fav="<?= $fav ?>" data-active="<?= $act ?>">
-        <td>
-          <?php /* Nome e estrela valem para todos, entao so administrador
-                   altera. O tecnico ve a estrela como texto, sem formulario. */ ?>
-          <?php if ($isAdm): ?>
-          <form method="post" action="/devices" data-keep>
-            <input type="hidden" name="csrf" value="<?= $csrf ?>">
-            <input type="hidden" name="action" value="fav">
-            <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
-            <button class="star<?= $fav ? ' on' : '' ?>" title="<?= $fav ? 'Remover dos favoritos' : 'Marcar como favorito' ?>"><?= $fav ? '★' : '☆' ?></button>
-          </form>
-          <?php else: ?>
-          <span class="star<?= $fav ? ' on' : '' ?>" title="<?= $fav ? 'Favorito' : 'Não favorito' ?>"><?= $fav ? '★' : '☆' ?></span>
-          <?php endif; ?>
-        </td>
-        <td class="dev-cell">
-          <div class="dev-head">
-            <span class="dev-name<?= $alias === '' ? ' muted-inline' : '' ?>"><?= e($alias !== '' ? $alias : 'sem nome') ?></span>
-            <?php if ($isAdm): ?><a href="#" class="edit-alias" title="Editar nome">✎</a><?php endif; ?>
-          </div>
-          <div class="mono dev-peer"><?= e($d['peer_id']) ?></div>
-          <?php if ($isAdm): ?>
-          <form method="post" action="/devices" class="alias-form" hidden data-keep>
-            <input type="hidden" name="csrf" value="<?= $csrf ?>">
-            <input type="hidden" name="action" value="alias">
-            <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
-            <input class="alias" name="alias" value="<?= e($alias) ?>" placeholder="dar um nome…" maxlength="190">
-            <button>Salvar</button>
-          </form>
-          <?php endif; ?>
-        </td>
-        <td><?= ((int)$d['is_online'])
-              ? '<span class="badge on">online</span>'
-              : '<span class="badge off">offline</span>' ?>
-          <?= $act ? '' : ' <span class="badge off">inativo</span>' ?></td>
-        <td class="mono">
-          <?php $pw = (string)($d['conn_password'] ?? ''); if ($pw !== ''): ?>
-            <span class="pw" data-pw="<?= e($pw) ?>">••••••</span>
-            <a href="#" class="pw-toggle" title="Mostrar/ocultar">👁</a>
-          <?php else: ?>
-            <span class="muted">—</span>
-          <?php endif; ?>
-        </td>
-        <td><?= e(fmt_dt($d['last_seen'])) ?></td>
-        <td class="actions">
-          <?php /* Todo o inventario vai num unico atributo JSON: o popup e
-                   montado no navegador, sem consulta nem endpoint novo. */ ?>
-          <button type="button" class="details" data-dev="<?= e(json_encode([
-              'peer'   => (string)$d['peer_id'],
-              'name'   => $alias,
-              'online' => (int)$d['is_online'],
-              'active' => $act,
-              'host'   => (string)$d['hostname'],
-              'user'   => (string)$d['username'],
-              'os'     => (string)$d['os'],
-              'cpu'    => (string)$d['cpu'],
-              'mem'    => (string)$d['memory'],
-              'ver'    => (string)$d['version'],
-              'ip'     => clean_ip($d['last_ip']),
-              'uuid'   => (string)$d['uuid'],
-              'pw'     => (string)($d['conn_password'] ?? ''),
-              'pwAt'   => fmt_dt($d['conn_password_at']),
-              'first'  => fmt_dt($d['first_seen']),
-              'last'   => fmt_dt($d['last_seen']),
-          ], JSON_UNESCAPED_UNICODE)) ?>">Detalhes</button>
-          <?php /* Inativar e excluir sao globais — so administrador. Esconder o
-                   botao nao e protecao: device_action() recusa a acao de novo. */ ?>
-          <?php if ($isAdm): ?>
-          <form method="post" action="/devices" data-keep>
-            <input type="hidden" name="csrf" value="<?= $csrf ?>">
-            <input type="hidden" name="action" value="toggle">
-            <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
-            <button><?= $act ? 'Inativar' : 'Reativar' ?></button>
-          </form>
-          <form method="post" action="/devices" data-keep onsubmit="return confirm('Excluir definitivamente o dispositivo <?= e($label) ?>? O histórico de conexões é preservado, mas ele volta a aparecer se o PC mandar heartbeat de novo. Para apenas tirá-lo da lista, use Inativar.')">
-            <input type="hidden" name="csrf" value="<?= $csrf ?>">
-            <input type="hidden" name="action" value="delete">
-            <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
-            <button class="danger">Excluir</button>
-          </form>
-          <?php endif; ?>
-        </td>
-      </tr>
-    <?php endforeach;
-      if (!$rows) echo '<tr><td colspan="6" class="muted">Nenhum dispositivo registrado ainda.</td></tr>'; ?>
-      <tr id="no-match" style="display:none"><td colspan="6" class="muted">Nenhum dispositivo corresponde ao filtro.</td></tr>
-    </tbody></table>
+    <table class="tbl dev-tbl"><thead><tr>
+      <th></th><th>Nome</th><th>ID</th><th>Senha</th><th>Status</th><th>Visto por último</th><th>Ações</th>
+    </tr></thead>
+    <?php /* Dois tbody: a atualizacao automatica troca o primeiro inteiro e o
+             aviso de filtro vazio, no segundo, sobrevive. */ ?>
+    <tbody id="dev-tbody"><?= render_device_rows($rows, $isAdm, $csrf) ?></tbody>
+    <tbody><tr id="no-match" style="display:none"><td colspan="7" class="muted">Nenhum dispositivo corresponde ao filtro.</td></tr></tbody>
+    </table>
     <dialog id="dev-modal" class="modal">
       <div class="modal-head">
         <div>
@@ -673,8 +715,10 @@ function page_devices(array $admin, string $flash = ''): void {
     <p class="muted" style="margin-top:10px">
       A senha exibida é a de <strong>uso único</strong> que aparece na tela do
       dispositivo, reportada a cada heartbeat (~15 s). Ela muda quando o cliente
-      é reiniciado. Dispositivos configurados apenas com senha permanente
-      mostram “—”: essa senha é guardada com hash e não pode ser recuperada.
+      é reiniciado, e esta lista se atualiza sozinha a cada minuto. Clique no ID
+      ou na senha para copiar. Dispositivos configurados apenas com senha
+      permanente mostram “—”: essa senha é guardada com hash e não pode ser
+      recuperada.
     </p>
     <p class="muted">
       O <strong>nome</strong> e a <strong>estrela</strong> valem para todo mundo: o
@@ -689,16 +733,55 @@ function page_devices(array $admin, string $flash = ''): void {
       <?php endif; ?>
     </p></div>
     <script>
-    // Olho da senha: por delegacao, porque o olho do popup nasce depois do load.
-    document.addEventListener('click', function (ev) {
-      var a = ev.target.closest && ev.target.closest('.pw-toggle');
-      if (!a) return;
-      ev.preventDefault();
-      var s = a.previousElementSibling;
-      var shown = s.dataset.shown === '1';
-      s.textContent = shown ? '••••••' : s.dataset.pw;
-      s.dataset.shown = shown ? '0' : '1';
-    });
+    // Icone de copiar para os botoes montados no JS (popup). Constante, sem dado
+    // de usuario, entao pode entrar por insertAdjacentHTML.
+    var ICO_COPY = <?= json_encode(copy_icon()) ?>;
+    function copyBtn(v, title) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'copy'; b.dataset.copy = v; b.title = title;
+      var s = document.createElement('span');
+      s.className = 'mono'; s.textContent = v;
+      b.appendChild(s);
+      b.insertAdjacentHTML('beforeend', ICO_COPY);
+      return b;
+    }
+
+    // Copiar ID/senha, clicando no texto ou no icone. Por delegacao, porque as
+    // linhas sao trocadas pela atualizacao automatica e o popup nasce depois.
+    (function () {
+      function fallback(b, v) {
+        // navigator.clipboard so existe em HTTPS/localhost; em HTTP vai o jeito
+        // antigo. Dentro do popup o resto da pagina fica inerte, entao o
+        // textarea temporario nasce no proprio <dialog>.
+        var t = document.createElement('textarea');
+        t.value = v; t.setAttribute('readonly', '');
+        t.style.position = 'fixed'; t.style.top = '0'; t.style.opacity = '0';
+        var host = b.closest('dialog') || document.body;
+        host.appendChild(t); t.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) {}
+        host.removeChild(t);
+        return ok;
+      }
+      function done(b, ok) {
+        b.dataset.tip = ok ? 'Copiado!' : 'Não foi possível copiar';
+        b.classList.add('copied');
+        clearTimeout(b._tip);
+        b._tip = setTimeout(function () { b.classList.remove('copied'); }, 1200);
+      }
+      document.addEventListener('click', function (ev) {
+        var b = ev.target.closest && ev.target.closest('.copy');
+        if (!b) return;
+        var v = b.dataset.copy;
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(v).then(
+            function () { done(b, true); },
+            function () { done(b, fallback(b, v)); });
+        } else {
+          done(b, fallback(b, v));
+        }
+      });
+    })();
 
     // Lapis: mostra o formulario de apelido dentro da propria celula.
     (function () {
@@ -755,11 +838,7 @@ function page_devices(array $admin, string $flash = ''): void {
         var pw = document.getElementById('dm-pw');
         pw.textContent = '';
         if (d.pw) {
-          var s = document.createElement('span');
-          s.className = 'pw'; s.dataset.pw = d.pw; s.textContent = '••••••';
-          var a = document.createElement('a');
-          a.href = '#'; a.className = 'pw-toggle'; a.title = 'Mostrar/ocultar'; a.textContent = '👁';
-          pw.appendChild(s); pw.appendChild(a);
+          pw.appendChild(copyBtn(d.pw, 'Copiar senha'));
           if (d.pwAt && d.pwAt !== '—') {
             var small = document.createElement('small');
             small.className = 'muted-inline';
@@ -786,9 +865,15 @@ function page_devices(array $admin, string $flash = ''): void {
           siVal = function () { return si ? si.value : ''; },
           cnt = document.getElementById('dev-count'),
           none = document.getElementById('no-match'),
-          rows = [].slice.call(document.querySelectorAll('#dev-tbody tr[data-search]'));
+          tbody = document.getElementById('dev-tbody'),
+          at = document.getElementById('dev-at'),
+          msg = document.getElementById('dev-msg'),
+          btn = document.getElementById('dev-refresh'),
+          busy = false;
 
       function apply() {
+        // Consulta a cada chamada: a atualizacao automatica troca as linhas.
+        var rows = [].slice.call(tbody.querySelectorAll('tr[data-search]'));
         var term = q.value.trim().toLowerCase(), sv = siVal(), n = 0;
         rows.forEach(function (r) {
           var ok = (term === '' || r.dataset.search.indexOf(term) !== -1)
@@ -825,6 +910,42 @@ function page_devices(array $admin, string $flash = ''): void {
       document.addEventListener('submit', function (ev) {
         if (ev.target.hasAttribute('data-keep')) ev.target.action = '/devices' + location.search;
       });
+
+      // Apelido sendo digitado (em foco ou alterado): trocar as linhas apagaria o texto.
+      function editingAlias() {
+        return [].some.call(tbody.querySelectorAll('.dev-cell.editing input.alias'), function (i) {
+          return i === document.activeElement || i.value !== i.defaultValue;
+        });
+      }
+      function say(txt) { msg.textContent = txt; msg.hidden = !txt; }
+
+      // Atualizacao automatica: busca as linhas de novo (senha, status, visto
+      // por ultimo) e reaplica os filtros, sem recarregar a pagina. O servidor
+      // ja recebe a senha a cada heartbeat; so a tela precisava acompanhar.
+      function refresh() {
+        if (busy) return;
+        if (editingAlias()) { say('Salve ou cancele (Esc) o nome em edição para atualizar.'); return; }
+        busy = true; btn.disabled = true;
+        fetch('/devices/rows', { cache: 'no-store', headers: { 'Accept': 'application/json' } })
+          .then(function (r) {
+            // Sessao expirada: require_admin() redireciona para /login.
+            if (r.redirected) { location.href = '/login'; return null; }
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (d) {
+            if (!d) return;
+            tbody.innerHTML = d.html;
+            at.textContent = d.at;
+            say('');
+            apply();
+          })
+          .catch(function () { say('Falha ao atualizar; nova tentativa em 1 minuto.'); })
+          .then(function () { busy = false; btn.disabled = false; });
+      }
+      btn.addEventListener('click', refresh);
+      setInterval(refresh, 60000);
+
       apply();
     })();
     </script>

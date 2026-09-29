@@ -93,22 +93,42 @@ button.star:hover{background:none;color:#f59e0b}
 tr.row-off td{opacity:.55}
 .filters{gap:10px}
 
-/* ID + nome na mesma celula, com lapis para edicao rapida */
+/* Nome com lapis para edicao rapida (o ID tem coluna propria) */
 .dev-head{display:flex;align-items:center;gap:6px}
 .dev-name{font-weight:600}
 .dev-name.muted-inline{font-weight:400;font-style:italic}
 .muted-inline{color:var(--muted)}
-.dev-peer{font-size:12px;color:var(--muted);margin-top:2px}
 .edit-alias{color:var(--muted);font-size:13px;line-height:1;opacity:.45}
 tr:hover .edit-alias,.edit-alias:focus{opacity:1}
 .edit-alias:hover{color:var(--brand)}
-.dev-cell.editing .dev-head,.dev-cell.editing .dev-peer{display:none}
+.dev-cell.editing .dev-head{display:none}
 .alias-form{display:flex;gap:4px;align-items:center}
 .alias-form[hidden]{display:none}
 .alias-form input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:12px}
 .alias-form button{padding:6px 10px;font-size:12px}
 input.alias{width:150px}
-.pw-toggle{margin-left:6px}
+
+/* ID e senha: o texto e o icone sao o mesmo botao de copiar */
+.copy{position:relative;display:inline-flex;align-items:center;gap:6px;padding:2px 5px;margin:-2px -5px;
+  background:none;color:var(--ink);font:inherit;font-weight:400;border-radius:6px}
+.copy:hover{background:#eaf6fd;color:var(--ink)}
+.ico-copy{width:14px;height:14px;flex-shrink:0;color:var(--muted)}
+.copy:hover .ico-copy{color:var(--brand)}
+.copy.copied .ico-copy{color:#15803d}
+.copy.copied::after{content:attr(data-tip);position:absolute;left:50%;bottom:100%;transform:translateX(-50%);
+  margin-bottom:4px;padding:4px 7px;border-radius:5px;background:var(--ink);color:#fff;
+  font:600 11px/1 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;white-space:nowrap;pointer-events:none;z-index:2}
+
+/* Linhas baixas: cabe mais maquina na tela. So nesta tabela. */
+.dev-tbl td{padding:4px 10px}
+.dev-tbl .actions button{padding:3px 9px}
+.dev-tbl .badge{padding:2px 8px}
+.dev-tbl .star{padding:0 4px}
+
+/* Ultima atualizacao + botao, a direita da linha de filtros */
+.refresh{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:13px}
+.refresh-msg{color:#b3261e;font-size:12px}
+.refresh-msg[hidden]{display:none}
 
 /* ---- Modal ---- */
 dialog.modal{border:0;border-radius:12px;padding:0;width:520px;max-width:calc(100vw - 32px);

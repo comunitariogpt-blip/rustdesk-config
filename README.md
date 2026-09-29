@@ -344,7 +344,8 @@ php panel/migrate.php
 ### 3.5 Acessar
 
 Abra `https://rd.exemplo.com` (ou `http://...` em teste), faça login com o admin
-criado e o painel estará no ar com a sua marca.
+criado e o painel estará no ar com a sua marca. Depois do login o painel abre
+direto na tela **Dispositivos**; a **Visão geral** continua no menu.
 
 > **Exigir login dos operadores:** em **Configurações → Exigir login** você
 > define se o app cliente obriga o operador a autenticar (com os usuários da
@@ -444,6 +445,12 @@ coluna `devices.conn_password`.
   deste projeto; o RustDesk oficial não envia esse campo.
 - A senha **muda quando o cliente é reiniciado** — o painel mostra a última
   reportada.
+- A senha fica **sempre visível**. Um clique no ID ou na senha (no texto ou no
+  ícone) copia o valor.
+- A lista **se atualiza sozinha a cada 1 minuto**, sem recarregar a página e
+  mantendo os filtros. O botão **Atualizar agora** faz o mesmo na hora, e o topo
+  mostra a data e hora da última atualização. Não há cron no servidor: o
+  navegador busca as linhas em `/devices/rows`.
 - Dispositivos que usam **apenas senha permanente** aparecem com “—”: essa
   senha é guardada com hash no cliente e não pode ser recuperada em texto.
 
