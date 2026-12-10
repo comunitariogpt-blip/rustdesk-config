@@ -131,7 +131,12 @@ input.alias{width:150px}
 
 /* Linhas baixas: cabe mais maquina na tela. So nesta tabela. */
 .dev-tbl td{padding:4px 10px}
-.dev-tbl .actions button{padding:3px 9px}
+.dev-tbl .actions button,.dev-tbl .btn-connect{padding:3px 9px}
+/* Celula de tabela de verdade (e nao flex, como .actions): assim ela acompanha
+   a altura da linha e a borda de baixo fica alinhada com as outras colunas. */
+.dev-tbl .actions{display:table-cell}
+.dev-tbl .actions>*{display:inline-flex;vertical-align:middle;margin:1px 3px 1px 0}
+@media(min-width:1200px){.dev-tbl .actions{white-space:nowrap}}
 .dev-tbl .badge{padding:2px 8px}
 .dev-tbl .star{padding:0 4px}
 
@@ -139,6 +144,21 @@ input.alias{width:150px}
 .refresh{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:13px}
 .refresh-msg{color:#b3261e;font-size:12px}
 .refresh-msg[hidden]{display:none}
+
+/* Icone de informacao com balao (info_icon() no PHP) */
+.th-info{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.info{display:inline-flex}
+.info-btn{display:inline-flex;padding:2px;background:none;color:var(--muted);border-radius:50%;cursor:help}
+.info-btn:hover,.info-btn:focus-visible{background:none;color:var(--brand)}
+.info-btn svg{width:15px;height:15px}
+.info-tip{position:fixed;z-index:20;width:max-content;max-width:min(340px,calc(100vw - 16px));padding:10px 12px;
+  border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);box-shadow:0 8px 24px rgba(15,27,45,.22);
+  font-size:13px;font-weight:400;line-height:1.45;text-align:left;text-transform:none;white-space:normal;cursor:default}
+.info-tip[hidden]{display:none}
+.info-tip p{margin:0}
+.info-tip p+p{margin-top:8px}
+/* Cobre o vao ate o icone: sem isso o balao fecha quando o mouse vai ate ele */
+.info-tip::before{content:"";position:absolute;inset:-8px;z-index:-1}
 
 /* ---- Modal ---- */
 dialog.modal{border:0;border-radius:12px;padding:0;width:520px;max-width:calc(100vw - 32px);

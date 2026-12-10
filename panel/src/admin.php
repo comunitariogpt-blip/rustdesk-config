@@ -573,6 +573,18 @@ function copy_icon(): string {
     return '<svg class="ico-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 }
 
+/**
+ * Icone de informacao com balao, para explicar algo ao lado de onde e usado em
+ * vez de num texto no rodape. $html entra sem escape: so texto fixo do painel,
+ * e qualquer valor variavel tem que vir com e(). Quem abre o balao e o JS da
+ * tela (ver "Icones de informacao").
+ */
+function info_icon(string $id, string $label, string $html): string {
+    return '<div class="info"><button type="button" class="info-btn" aria-label="' . e($label) . '" aria-describedby="' . e($id) . '">'
+         . '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-5"/><path d="M12 8h.01"/></svg>'
+         . '</button><div class="info-tip" id="' . e($id) . '" role="tooltip" hidden>' . $html . '</div></div>';
+}
+
 /** Valor clicavel que se copia: clicar no texto ou no icone da no mesmo. */
 function copy_button(string $v, string $title): string {
     return '<button type="button" class="copy" data-copy="' . e($v) . '" title="' . e($title) . '">'
@@ -714,6 +726,32 @@ function page_devices(array $admin, string $flash = ''): void {
     if (!in_array($fFv, ['', '0', '1'], true)) $fFv = '';
     if (!in_array($fSi, ['', '0', '1'], true)) $fSi = '1';
 
+    // Textos dos icones de informacao, cada um no cabecalho da sua coluna.
+    $infoNome =
+        '<p>Dispositivos <strong>sem nome</strong> que não aparecem online há mais de '
+        . STALE_UNNAMED_DAYS . ' dias são excluídos automaticamente. Quem tem nome ou estrela
+         fica na lista; inativos também não são excluídos.</p>
+         <p>O <strong>nome</strong> e a <strong>estrela</strong> valem para todo mundo: o
+         dispositivo se chama a mesma coisa em todas as contas do painel.</p>';
+    $infoSenha =
+        '<p>A senha exibida é a de <strong>uso único</strong> que aparece na tela do
+         dispositivo, reportada a cada heartbeat (~15 s). Ela muda quando o cliente é
+         reiniciado. Clique na senha ou no ID para copiar.</p>
+         <p>Dispositivos configurados apenas com senha permanente mostram “—”: essa senha
+         é guardada com hash e não pode ser recuperada.</p>';
+    $infoAcoes = '';
+    if ($app !== '') $infoAcoes .=
+        '<p>Clique em <strong>Conectar</strong> ou no <strong>nome</strong> do dispositivo
+         para abrir a sessão no ' . e($app) . ', já com a senha desta lista. Na primeira vez o
+         navegador pergunta se pode abrir o app. Se nada acontecer, abra o ' . e($app) . '
+         atualizado uma vez neste computador e tente de novo.</p>';
+    $infoAcoes .= $isAdm
+        ? '<p><strong>Inativar</strong> vale para todo mundo: tira o PC da lista sem apagar
+           nada, e ele continua inativo mesmo que volte a se conectar, até ser reativado
+           aqui.</p>'
+        : '<p>Nomear, favoritar, inativar e excluir dispositivos são ações de administrador:
+           esta lista mostra só os dispositivos ativos.</p>';
+
     ob_start();
     if ($flash) echo '<div class="alert ok">' . e($flash) . '</div>';
     ?>
@@ -742,13 +780,19 @@ function page_devices(array $admin, string $flash = ''): void {
         <div class="refresh">
           <span id="dev-msg" class="refresh-msg" hidden></span>
           <span class="muted-inline">Atualizado em <strong id="dev-at"><?= e(fmt_dt(now_utc())) ?></strong></span>
+          <?= info_icon('info-auto', 'Sobre a atualização da lista', '<p>Esta lista se atualiza sozinha a cada minuto.</p>') ?>
           <button type="button" id="dev-refresh">Atualizar agora</button>
         </div>
       </div>
     </div>
     <div class="card"><h3>Dispositivos (<span id="dev-count"><?= count($rows) ?></span>)</h3>
     <table class="tbl dev-tbl"><thead><tr>
-      <th></th><th>Nome</th><th>ID</th><th>Senha</th><th>Status</th><th>Visto por último</th><th>Ações</th>
+      <th></th>
+      <th><span class="th-info">Nome <?= info_icon('info-nome', 'Sobre o nome', $infoNome) ?></span></th>
+      <th>ID</th>
+      <th><span class="th-info">Senha <?= info_icon('info-senha', 'Sobre a senha', $infoSenha) ?></span></th>
+      <th>Status</th><th>Visto por último</th>
+      <th><span class="th-info">Ações <?= info_icon('info-acoes', 'Sobre as ações', $infoAcoes) ?></span></th>
     </tr></thead>
     <?php /* Dois tbody: a atualizacao automatica troca o primeiro inteiro e o
              aviso de filtro vazio, no segundo, sobrevive. */ ?>
@@ -779,39 +823,7 @@ function page_devices(array $admin, string $flash = ''): void {
         </dl>
       </div>
     </dialog>
-    <p class="muted" style="margin-top:10px">
-      A senha exibida é a de <strong>uso único</strong> que aparece na tela do
-      dispositivo, reportada a cada heartbeat (~15 s). Ela muda quando o cliente
-      é reiniciado, e esta lista se atualiza sozinha a cada minuto. Clique no ID
-      ou na senha para copiar. Dispositivos configurados apenas com senha
-      permanente mostram “—”: essa senha é guardada com hash e não pode ser
-      recuperada.
-    </p>
-    <?php if ($app !== ''): ?>
-    <p class="muted">
-      Clique no <strong>nome</strong> do dispositivo ou em <strong>Conectar</strong>
-      para abrir a sessão no <?= e($app) ?>, já com a senha desta lista. Na
-      primeira vez o navegador pergunta se pode abrir o app. Se nada acontecer,
-      abra o <?= e($app) ?> atualizado uma vez neste computador e tente de novo.
-    </p>
-    <?php endif; ?>
-    <p class="muted">
-      Dispositivos <strong>sem nome</strong> que não aparecem online há mais de
-      <?= STALE_UNNAMED_DAYS ?> dias são excluídos automaticamente. Quem tem nome
-      ou estrela fica na lista; inativos também não são excluídos.
-    </p>
-    <p class="muted">
-      O <strong>nome</strong> e a <strong>estrela</strong> valem para todo mundo: o
-      dispositivo se chama a mesma coisa em todas as contas do painel.
-      <?php if ($isAdm): ?>
-      O mesmo vale para <strong>inativar</strong> — tira o PC da lista sem apagar
-      nada, e ele continua inativo mesmo que volte a se conectar, até ser reativado
-      aqui.
-      <?php else: ?>
-      Nomear, favoritar, inativar e excluir dispositivos são ações de administrador:
-      esta lista mostra só os dispositivos ativos.
-      <?php endif; ?>
-    </p></div>
+    </div>
     <script>
     // Icone de copiar para os botoes montados no JS (popup). Constante, sem dado
     // de usuario, entao pode entrar por insertAdjacentHTML.
@@ -861,6 +873,44 @@ function page_devices(array $admin, string $flash = ''): void {
           done(b, fallback(b, v));
         }
       });
+    })();
+
+    // Icones de informacao: o balao abre com o mouse, com o foco do teclado e
+    // com o toque. Ele e position:fixed, com a posicao calculada aqui, para
+    // nao ser cortado pela tabela nem sair da tela.
+    (function () {
+      var open = null;
+      function hide() {
+        if (!open) return;
+        open.querySelector('.info-tip').hidden = true;
+        open = null;
+      }
+      function show(box) {
+        if (open === box) return;
+        hide();
+        open = box;
+        var tip = box.querySelector('.info-tip'), r = box.getBoundingClientRect();
+        tip.hidden = false;
+        var w = tip.offsetWidth, h = tip.offsetHeight, vw = document.documentElement.clientWidth;
+        var top = r.bottom + 6;
+        if (top + h > window.innerHeight - 8 && r.top - h - 6 >= 8) top = r.top - h - 6;
+        tip.style.left = Math.max(8, Math.min(r.left - 12, vw - w - 8)) + 'px';
+        tip.style.top = top + 'px';
+      }
+      [].forEach.call(document.querySelectorAll('.info'), function (box) {
+        box.addEventListener('mouseenter', function () { show(box); });
+        box.addEventListener('mouseleave', hide);
+        box.addEventListener('focusin', function () { show(box); });
+        box.addEventListener('focusout', hide);
+      });
+      document.addEventListener('click', function (ev) {
+        var box = ev.target.closest && ev.target.closest('.info');
+        if (box) show(box); else hide();
+      });
+      document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') hide(); });
+      // Fixo na tela, o balao se soltaria do icone ao rolar.
+      window.addEventListener('scroll', hide, true);
+      window.addEventListener('resize', hide);
     })();
 
     // Lapis: mostra o formulario de apelido dentro da propria celula.
