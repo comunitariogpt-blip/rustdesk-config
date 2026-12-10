@@ -97,6 +97,16 @@ tr.row-off td{opacity:.55}
 .dev-head{display:flex;align-items:center;gap:6px}
 .dev-name{font-weight:600}
 .dev-name.muted-inline{font-weight:400;font-style:italic}
+/* Nome como link de conexao: mantem a cor do texto e so se revela no hover,
+   para a coluna nao virar uma faixa azul. */
+a.dev-name{color:var(--ink)}
+a.dev-name.muted-inline{color:var(--muted)}
+a.dev-name:hover{color:var(--brand);text-decoration:underline}
+/* Conectar: link com cara de botao, do tamanho dos botoes de .actions */
+.btn-connect{display:inline-flex;align-items:center;padding:6px 10px;border-radius:8px;background:var(--brand);color:#fff;font-weight:600;font-size:12px}
+.btn-connect:hover{background:var(--brand-d)}
+.btn-connect.off{background:#eef2f7;color:#64748b}
+.btn-connect.off:hover{background:#e2e8f0}
 .muted-inline{color:var(--muted)}
 .edit-alias{color:var(--muted);font-size:13px;line-height:1;opacity:.45}
 tr:hover .edit-alias,.edit-alias:focus{opacity:1}

@@ -6,6 +6,13 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/settings.php';
 
 const ONLINE_WINDOW = 90; // seconds since last heartbeat to count as online
+// Dispositivo sem nome que nao aparece online ha mais dias que isto sai da
+// lista sozinho (ver purge_stale_unnamed_devices()).
+const STALE_UNNAMED_DAYS = 14;
+// Nome do app Operador (ex.: "EmpsisSuporte"). Vira esquema de URI no link do
+// botao Conectar, por isso a mesma regra de caracteres do APP_NAME no build do
+// cliente (apply-custom.py), mais a exigencia de comecar por letra.
+const OPERATOR_APP_RE = '/^[A-Za-z][A-Za-z0-9-]{0,31}$/';
 
 // ===========================================================================
 // Menu e permissao — fonte unica
@@ -504,6 +511,7 @@ function operator_action(array $admin): void {
  * ele nao pode resolver: para ele a consulta ja sai filtrada.
  */
 function fetch_devices(bool $isAdm): array {
+    purge_stale_unnamed_devices();
     // Traz a lista inteira (inclusive inativos): a filtragem acontece no
     // navegador, sem recarregar. Favoritos e ativos primeiro. Apelido e
     // favorito sao colunas de devices, globais: todo mundo ve o mesmo nome.
@@ -513,6 +521,51 @@ function fetch_devices(bool $isAdm): array {
         . ($isAdm ? '' : ' WHERE d.active = 1') .
         ' ORDER BY d.active DESC, d.favorite DESC, is_online DESC, d.last_seen DESC'
     )->fetchAll();
+}
+
+/**
+ * Exclui os dispositivos sem nome que nao aparecem online ha mais de
+ * STALE_UNNAMED_DAYS dias: sao PCs de atendimento avulso que so entulham a
+ * lista. Favoritos ficam (alguem os marcou) e inativos tambem: inativar e o
+ * "descartar sem apagar", e um inativo excluido voltaria ATIVO no proximo
+ * heartbeat. O historico em connections e preservado, como na exclusao manual.
+ *
+ * O painel nao tem cron, entao a limpeza pega carona na propria listagem, no
+ * maximo uma vez por hora. Falha aqui nao pode derrubar a tela de dispositivos.
+ */
+function purge_stale_unnamed_devices(): void {
+    try {
+        if (time() - (int)setting_get('purge_unnamed_at', '0') < 3600) return;
+        setting_set('purge_unnamed_at', (string)time());
+        db()->exec(
+            "DELETE FROM devices
+              WHERE active = 1 AND favorite = 0
+                AND (alias IS NULL OR alias = '')
+                AND COALESCE(last_seen, first_seen) < UTC_TIMESTAMP() - INTERVAL " . STALE_UNNAMED_DAYS . ' DAY'
+        );
+    } catch (Throwable $ex) {
+        error_log('purge_stale_unnamed_devices: ' . $ex->getMessage());
+    }
+}
+
+/**
+ * Nome do app Operador que o botao Conectar abre, definido em Configuracoes.
+ * Vazio (ou invalido) = painel sem botao Conectar.
+ */
+function operator_app(): string {
+    $app = trim((string)setting_get('operator_app', ''));
+    return preg_match(OPERATOR_APP_RE, $app) ? $app : '';
+}
+
+/**
+ * Link que abre a sessao direto no app Operador. O esquema e o nome do app em
+ * minusculas (get_uri_prefix() no cliente) e a senha de uso unico vai na query:
+ * o app a usa para entrar sem perguntar. rawurlencode, e nao urlencode, porque
+ * o app le "+" como espaco.
+ */
+function connect_url(string $app, string $peerId, string $pw): string {
+    return strtolower($app) . '://connect/' . rawurlencode($peerId)
+         . ($pw !== '' ? '?password=' . rawurlencode($pw) : '');
 }
 
 /** Icone de copiar: o mesmo na tabela e no popup (que o recebe via JS). */
@@ -531,13 +584,19 @@ function copy_button(string $v, string $title): string {
  * (/devices/rows) usam esta mesma funcao, entao as duas nunca divergem.
  */
 function render_device_rows(array $rows, bool $isAdm, string $csrf): string {
+    $app = operator_app();
     ob_start();
     foreach ($rows as $d):
         $act   = (int)$d['active'];
         $fav   = (int)$d['favorite'];
         $alias = (string)($d['alias'] ?? '');
         $label = $alias !== '' ? $alias : (string)$d['peer_id'];
-        $pw    = (string)($d['conn_password'] ?? ''); ?>
+        $pw    = (string)($d['conn_password'] ?? '');
+        $on    = (int)$d['is_online'];
+        // Inativo = descartado: pelo painel nao se conecta nele. Offline mantem
+        // o link porque o status daqui pode estar ate um minuto atrasado.
+        $url   = ($app !== '' && $act) ? connect_url($app, (string)$d['peer_id'], $pw) : '';
+        $urlTitle = $on ? 'Conectar pelo ' . $app : 'Dispositivo offline: a conexão pode falhar'; ?>
       <tr<?= $act ? '' : ' class="row-off"' ?>
           data-search="<?= e(mb_strtolower($d['peer_id'] . ' ' . $alias . ' ' . (string)$d['hostname'])) ?>"
           data-online="<?= (int)$d['is_online'] ?>" data-fav="<?= $fav ?>" data-active="<?= $act ?>">
@@ -557,7 +616,11 @@ function render_device_rows(array $rows, bool $isAdm, string $csrf): string {
         </td>
         <td class="dev-cell">
           <div class="dev-head">
+            <?php if ($url !== ''): ?>
+            <a class="dev-name<?= $alias === '' ? ' muted-inline' : '' ?>" href="<?= e($url) ?>" title="<?= e($urlTitle) ?>"><?= e($alias !== '' ? $alias : 'sem nome') ?></a>
+            <?php else: ?>
             <span class="dev-name<?= $alias === '' ? ' muted-inline' : '' ?>"><?= e($alias !== '' ? $alias : 'sem nome') ?></span>
+            <?php endif; ?>
             <?php if ($isAdm): ?><a href="#" class="edit-alias" title="Editar nome">✎</a><?php endif; ?>
           </div>
           <?php if ($isAdm): ?>
@@ -578,6 +641,9 @@ function render_device_rows(array $rows, bool $isAdm, string $csrf): string {
           <?= $act ? '' : ' <span class="badge off">inativo</span>' ?></td>
         <td><?= e(fmt_dt($d['last_seen'])) ?></td>
         <td class="actions">
+          <?php if ($url !== ''): ?>
+          <a class="btn-connect<?= $on ? '' : ' off' ?>" href="<?= e($url) ?>" title="<?= e($urlTitle) ?>">Conectar</a>
+          <?php endif; ?>
           <?php /* Todo o inventario vai num unico atributo JSON: o popup e
                    montado no navegador, sem consulta nem endpoint novo. */ ?>
           <button type="button" class="details" data-dev="<?= e(json_encode([
@@ -635,6 +701,7 @@ function page_devices(array $admin, string $flash = ''): void {
     $isAdm = is_panel_admin($admin);
     $rows  = fetch_devices($isAdm);
     $csrf  = csrf_token();
+    $app   = operator_app();
 
     // Estado inicial dos filtros vindo da URL, para o link ser compartilhavel.
     // '' = todos; situacao ('sit') vem como 'all' na URL porque o padrao e ativos.
@@ -719,6 +786,19 @@ function page_devices(array $admin, string $flash = ''): void {
       ou na senha para copiar. Dispositivos configurados apenas com senha
       permanente mostram “—”: essa senha é guardada com hash e não pode ser
       recuperada.
+    </p>
+    <?php if ($app !== ''): ?>
+    <p class="muted">
+      Clique no <strong>nome</strong> do dispositivo ou em <strong>Conectar</strong>
+      para abrir a sessão no <?= e($app) ?>, já com a senha desta lista. Na
+      primeira vez o navegador pergunta se pode abrir o app. Se nada acontecer,
+      abra o <?= e($app) ?> atualizado uma vez neste computador e tente de novo.
+    </p>
+    <?php endif; ?>
+    <p class="muted">
+      Dispositivos <strong>sem nome</strong> que não aparecem online há mais de
+      <?= STALE_UNNAMED_DAYS ?> dias são excluídos automaticamente. Quem tem nome
+      ou estrela fica na lista; inativos também não são excluídos.
     </p>
     <p class="muted">
       O <strong>nome</strong> e a <strong>estrela</strong> valem para todo mundo: o
@@ -1077,6 +1157,7 @@ function page_audit(array $admin): void {
 // ===========================================================================
 function page_settings(array $admin, string $flash = ''): void {
     $requireLogin = setting_get('require_login', '0') === '1';
+    $operatorApp  = (string)setting_get('operator_app', '');
     $csrf = csrf_token();
     ob_start();
     if ($flash) echo '<div class="alert ok">' . e($flash) . '</div>';
@@ -1102,6 +1183,23 @@ function page_settings(array $admin, string $flash = ''): void {
             <span class="badge off">DESLIGADO (modo legado)</span> Login é opcional — compatível com a fase de transição.
           <?php endif; ?>
         </div>
+        <?php /* No MESMO formulario do login de proposito: settings_save()
+                 grava require_login a cada POST, e um formulario separado
+                 desligaria a exigencia de login ao salvar so este campo. */ ?>
+        <h3 style="margin-top:24px">Conectar pelo painel</h3>
+        <p class="muted" style="text-align:left">
+          Nome do app <b>Operador</b>, como aparece no título da janela dele (ex.:
+          <span class="mono">EmpsisSuporte</span>). Com o nome preenchido, a tela de
+          Dispositivos ganha o botão <b>Conectar</b>, que abre a sessão direto no app
+          com a senha da lista. Deixe vazio para não mostrar o botão.
+        </p>
+        <div class="formrow">
+          <input name="operator_app" value="<?= e($operatorApp) ?>" placeholder="ex.: EmpsisSuporte" maxlength="32" size="28" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="hint">
+          O botão só funciona no computador em que o app Operador atualizado já foi
+          aberto ao menos uma vez (é quando ele se registra no Windows).
+        </div>
         <div style="margin-top:14px"><button type="submit">Salvar</button></div>
       </form>
     </div>
@@ -1119,6 +1217,16 @@ function page_settings(array $admin, string $flash = ''): void {
 function settings_save(array $admin): void {
     check_csrf();
     setting_set('require_login', isset($_POST['require_login']) ? '1' : '0');
+    // So mexe no nome do app se o campo veio no POST: um formulario antigo,
+    // aberto antes desta tela ganhar o campo, nao pode apagar o valor.
+    if (isset($_POST['operator_app'])) {
+        $app = trim((string)$_POST['operator_app']);
+        if ($app !== '' && !preg_match(OPERATOR_APP_RE, $app)) {
+            page_settings($admin, 'Nome do app inválido: use só letras, números e hífen, começando por letra (ex.: EmpsisSuporte). O nome não foi alterado; o restante foi salvo.');
+            return;
+        }
+        setting_set('operator_app', $app);
+    }
     page_settings($admin, 'Configuração salva. Os apps Operador serão atualizados em até ~15s.');
 }
 
@@ -1150,7 +1258,11 @@ function layout(string $body, array $admin, string $active, string $title): void
     header('Content-Type: text/html; charset=utf-8');
     echo '<!doctype html><html lang="pt-br"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width,initial-scale=1">';
-    echo '<title>' . e($title) . ' · ' . $brand . '</title><link rel="stylesheet" href="/assets/app.css"></head><body>';
+    // ?v= com a data do arquivo: sem isso, depois de uma atualizacao o
+    // navegador segue com o CSS antigo em cache e os elementos novos (ex.: o
+    // botao Conectar) aparecem sem estilo.
+    $cssVer = (int)@filemtime(__DIR__ . '/../public/assets/app.css');
+    echo '<title>' . e($title) . ' · ' . $brand . '</title><link rel="stylesheet" href="/assets/app.css?v=' . $cssVer . '"></head><body>';
     echo '<aside class="side"><div class="brand">' . $brand . '<span>suporte</span></div><nav>';
     foreach (panel_nav() as $k => [$href, $label, $adminOnly]) {
         if ($adminOnly && !$isAdm) continue;

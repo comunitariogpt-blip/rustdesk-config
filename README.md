@@ -320,6 +320,7 @@ As contas do painel têm dois perfis, definidos por quem cadastra:
 |----------------------------------------------------------|---------------|---------|
 | Visão geral e Dispositivos                               | ✔             | ✔       |
 | Ver a senha de conexão e os Detalhes do dispositivo      | ✔             | ✔       |
+| Conectar no dispositivo com um clique                    | ✔             | ✔       |
 | Apelido (✎) e favorito (★) — valem para todos            | ✔             | ✖       |
 | Inativar / excluir dispositivo (vale para todos)         | ✔             | ✖       |
 | Usuários, Operadores, Conexões, Auditoria, Configurações | ✔             | ✖       |
@@ -453,6 +454,28 @@ coluna `devices.conn_password`.
   navegador busca as linhas em `/devices/rows`.
 - Dispositivos que usam **apenas senha permanente** aparecem com “—”: essa
   senha é guardada com hash no cliente e não pode ser recuperada em texto.
+
+### 5.1 Conectar com um clique
+
+Em **Configurações → Conectar pelo painel**, informe o nome do app Operador como
+aparece no título da janela dele (ex.: `EmpsisSuporte`). A partir daí, clicar no
+**nome** do dispositivo ou em **Conectar** abre a sessão direto no app, já com a
+senha da lista. Com o campo vazio, o botão não aparece.
+
+- O painel gera um link `<app em minúsculas>://connect/<ID>?password=<senha>`.
+- O computador do técnico precisa ter aberto o **Operador atualizado ao menos
+  uma vez**: é nessa hora que o app se registra no Windows para atender o link.
+  Se o `.exe` antigo estiver em uso, o clique não faz nada.
+- Dispositivo **inativo** não tem link; sem senha na lista, o app pergunta.
+
+### 5.2 Limpeza automática
+
+Dispositivos **sem nome** que não aparecem online há mais de **14 dias** são
+excluídos da lista sozinhos (`STALE_UNNAMED_DAYS` em `panel/src/admin.php`). Para
+manter um dispositivo, dê um nome ou marque a estrela; inativos também não são
+excluídos. A limpeza roda quando alguém abre a tela **Dispositivos**, no máximo
+uma vez por hora. O histórico de conexões é preservado, e um PC excluído que
+voltar a ligar reaparece na lista.
 
 > **⚠️ Implicações de segurança.** Guardar essas senhas significa que **quem
 > tem acesso ao painel consegue conectar em qualquer dispositivo**. Duas
