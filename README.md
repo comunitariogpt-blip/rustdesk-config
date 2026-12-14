@@ -444,8 +444,8 @@ coluna `devices.conn_password`.
 
 - Só funciona com o [cliente customizado](#42-cliente-customizado-recompilar-o-fork)
   deste projeto; o RustDesk oficial não envia esse campo.
-- A senha **muda quando o cliente é reiniciado** — o painel mostra a última
-  reportada.
+- A senha **muda quando o cliente é reiniciado e ao fim de cada sessão
+  remota** — o painel mostra a última reportada.
 - A senha fica **sempre visível**. Um clique no ID ou na senha (no texto ou no
   ícone) copia o valor.
 - A lista **se atualiza sozinha a cada 1 minuto**, sem recarregar a página e
@@ -477,14 +477,34 @@ excluídos. A limpeza roda quando alguém abre a tela **Dispositivos**, no máxi
 uma vez por hora. O histórico de conexões é preservado, e um PC excluído que
 voltar a ligar reaparece na lista.
 
+### 5.3 Lista de dispositivos no app do Operador
+
+Depois de logado, o app Operador mostra os dispositivos **ativos** do painel na
+aba **Dispositivos acessíveis**, com o nome dado no painel. Na primeira vez o app
+já abre nessa aba; depois vale a última aba usada. Para conectar, basta clicar.
+
+- **A senha vem do painel na hora de conectar**, por qualquer caminho: a lista,
+  o campo de ID, Recentes, Favoritos ou o link do painel web. O operador não
+  digita senha, nem no primeiro acesso. Como a senha de uso único muda a cada
+  sessão, o “Lembrar senha” do próprio app não serviria.
+- Sem senha no painel (dispositivo desconhecido, inativo ou só com senha
+  permanente), o app pede a senha como antes.
+- **Quem vê:** qualquer conta ativa da tela **Operadores**. Para cortar o acesso,
+  desative a conta: o app desloga.
+- A lista guardada no computador do operador **não contém senhas**.
+- Rotas da API: `GET /api/peers` (lista), `GET /api/users` e
+  `GET /api/device-group/accessible` (vazias), `POST /api/peer-password` (senha
+  atual de um ID). Todas exigem o token do app.
+
 > **⚠️ Implicações de segurança.** Guardar essas senhas significa que **quem
-> tem acesso ao painel consegue conectar em qualquer dispositivo**. Duas
+> tem acesso ao painel, ou uma conta ativa de Operador no app, consegue
+> conectar em qualquer dispositivo ativo**. Duas
 > providências são importantes:
 >
 > 1. **Use HTTPS** (`API_SERVER=https://...`). Em HTTP as senhas trafegam em
 >    texto claro pela internet — veja a [seção 3.3](#33-virtualhost-mínimo).
-> 2. Trate o acesso de admin do painel e o backup do banco com o mesmo cuidado
->    que trataria as senhas em si.
+> 2. Trate o acesso de admin do painel, as contas de Operador e o backup do
+>    banco com o mesmo cuidado que trataria as senhas em si.
 
 ---
 

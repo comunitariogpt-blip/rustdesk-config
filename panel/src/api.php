@@ -27,6 +27,11 @@ function api_dispatch(string $uri): void {
             case 'POST /audit/conn':        handle_audit_conn();          break;
             case 'GET /audit/conn/active':  handle_audit_active();        break;
             case 'PUT /audit':              handle_audit_note();          break;
+            // Aba "Dispositivos acessiveis" do app do operador
+            case 'GET /peers':              handle_peers();               break;
+            case 'GET /users':
+            case 'GET /device-group/accessible': handle_empty_list();     break;
+            case 'POST /peer-password':     handle_peer_password();       break;
             default:
                 // Unknown endpoints: respond benignly so the client doesn't error-loop.
                 json_out(new stdClass());
@@ -119,6 +124,79 @@ function handle_logout(): void {
     $t = bearer_token();
     if ($t) db()->prepare('UPDATE operator_tokens SET revoked = 1 WHERE token = ?')->execute([$t]);
     json_out(['data' => 'logged out']);
+}
+
+// ---------------------------------------------------------------------------
+// Lista de dispositivos no app do operador
+// ---------------------------------------------------------------------------
+// O app mostra na aba "Dispositivos acessiveis" o que GET /api/peers devolver,
+// e ao conectar pede a senha atual em POST /api/peer-password. Qualquer conta
+// ativa de Operadores ve a lista; desativar a conta corta o acesso (o token
+// deixa de valer e o app desloga ao receber 401).
+
+/** Operador dono do token do app, ou 401. */
+function require_operator(): array {
+    $op = operator_from_token(bearer_token());
+    if (!$op) json_out(['error' => 'Token inválido'], 401);
+    return $op;
+}
+
+/**
+ * GET /api/peers?current=1&pageSize=100 — dispositivos ativos.
+ *
+ * Sem a senha: o app guarda esta lista em cache no disco. A senha vem na hora
+ * de conectar, por handle_peer_password(), porque muda a cada sessao.
+ */
+function handle_peers(): void {
+    require_operator();
+    $pageSize = max(1, min(100, (int)($_GET['pageSize'] ?? 100)));
+    $current  = max(1, (int)($_GET['current'] ?? 1));
+    $total = (int)db()->query('SELECT COUNT(*) FROM devices WHERE active = 1')->fetchColumn();
+    $st = db()->prepare(
+        'SELECT peer_id, alias, hostname, username, os FROM devices
+         WHERE active = 1
+         ORDER BY favorite DESC, COALESCE(NULLIF(alias, ""), NULLIF(hostname, ""), peer_id)
+         LIMIT ? OFFSET ?');
+    $st->bindValue(1, $pageSize, PDO::PARAM_INT);
+    $st->bindValue(2, ($current - 1) * $pageSize, PDO::PARAM_INT);
+    $st->execute();
+    $data = [];
+    foreach ($st->fetchAll() as $d) {
+        $data[] = [
+            'id'     => (string)$d['peer_id'],
+            'alias'  => (string)($d['alias'] ?? ''),
+            'status' => 1,
+            'info'   => [
+                'device_name' => (string)($d['hostname'] ?? ''),
+                'username'    => (string)($d['username'] ?? ''),
+                'os'          => (string)($d['os'] ?? ''),
+            ],
+        ];
+    }
+    json_out(['total' => $total, 'data' => $data]);
+}
+
+/** GET /api/users e /api/device-group/accessible: nao ha filtros na aba. */
+function handle_empty_list(): void {
+    require_operator();
+    json_out(['total' => 0, 'data' => []]);
+}
+
+/**
+ * POST /api/peer-password {"id": "..."} — senha de uso unico atual do
+ * dispositivo, a mesma da tela Dispositivos. Vazia se o dispositivo nao
+ * existe, esta inativo ou nao informou senha; o app entao pede a senha.
+ */
+function handle_peer_password(): void {
+    require_operator();
+    $id = trim((string)(read_json()['id'] ?? ''));
+    $pwd = '';
+    if ($id !== '') {
+        $st = db()->prepare('SELECT conn_password FROM devices WHERE peer_id = ? AND active = 1');
+        $st->execute([$id]);
+        $pwd = (string)($st->fetchColumn() ?: '');
+    }
+    json_out(['password' => $pwd]);
 }
 
 // ---------------------------------------------------------------------------
